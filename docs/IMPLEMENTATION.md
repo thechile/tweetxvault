@@ -299,6 +299,7 @@ This is the next real implementation milestone after the LanceDB migration. The 
 - [x] Implement video/GIF download later:
   - variant selection policy (prefer highest-bitrate MP4 when present)
   - poster image capture
+  - bounded retries for transient CDN/network errors, followed by descending MP4 fallback
 - [x] Implement URL canonicalization and unfurl persistence:
   - preserve original `t.co` URL
   - store expanded/final/canonical URL values

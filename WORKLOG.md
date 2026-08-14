@@ -1,5 +1,14 @@
 # WORKLOG
 
+## 2026-08-14
+
+- Hardened media mirroring after real-archive video downloads exposed transient
+  `video.twimg.com` 503 responses:
+  - retry transient HTTP/network failures with bounded backoff
+  - fall back through stored MP4 renditions in descending bitrate order
+  - retain 403/removed-media failures when every archived rendition is unavailable
+  - added focused retry/fallback tests and documented the operational behavior
+
 ## 2026-07-21
 
 - Prepared release metadata for `v0.2.5`:

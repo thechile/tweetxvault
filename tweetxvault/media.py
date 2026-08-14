@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import mimetypes
 import re
 import tempfile
@@ -27,6 +29,8 @@ _CONTENT_TYPE_EXTENSIONS = {
     "video/mp4": ".mp4",
 }
 _UPDATE_BATCH_SIZE = 100
+_TRANSIENT_RETRY_DELAYS = (1.0, 3.0)
+_TRANSIENT_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
 
 
 @dataclass(slots=True)
@@ -63,14 +67,36 @@ def _photo_download_url(url: str) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), ""))
 
 
-def _asset_url(row: dict[str, object]) -> str | None:
+def _asset_urls(row: dict[str, object]) -> list[str]:
     media_type = row.get("media_type")
     media_url = row.get("media_url")
     if not isinstance(media_url, str) or not media_url:
-        return None
+        return []
     if media_type == "photo":
-        return _photo_download_url(media_url)
-    return media_url
+        return [_photo_download_url(media_url)]
+
+    candidates = [media_url]
+    variants_raw = row.get("variants_json")
+    if isinstance(variants_raw, str) and variants_raw:
+        try:
+            variants_raw = json.loads(variants_raw)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            variants_raw = []
+    if isinstance(variants_raw, list):
+        mp4_variants: list[tuple[int, str]] = []
+        for variant in variants_raw:
+            if not isinstance(variant, dict):
+                continue
+            url = variant.get("url")
+            content_type = str(variant.get("content_type") or "").lower()
+            if not isinstance(url, str) or not url:
+                continue
+            if content_type != "video/mp4" and ".mp4" not in urlsplit(url).path.lower():
+                continue
+            bitrate = variant.get("bitrate")
+            mp4_variants.append((int(bitrate) if isinstance(bitrate, int) else 0, url))
+        candidates.extend(url for _, url in sorted(mp4_variants, reverse=True))
+    return list(dict.fromkeys(candidates))
 
 
 def _poster_url(row: dict[str, object]) -> str | None:
@@ -109,7 +135,7 @@ def _target_path(
     return relative.as_posix(), base_dir / relative
 
 
-async def _download_file(
+async def _download_file_once(
     client: httpx.AsyncClient,
     *,
     url: str,
@@ -146,6 +172,47 @@ async def _download_file(
     final_destination.parent.mkdir(parents=True, exist_ok=True)
     temp_path.replace(final_destination)
     return final_destination, file_hash.hexdigest(), byte_size, content_type
+
+
+def _transient_download_error(exc: Exception) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in _TRANSIENT_STATUS_CODES
+    return isinstance(exc, httpx.TransportError)
+
+
+async def _download_file(
+    client: httpx.AsyncClient,
+    *,
+    url: str,
+    destination: Path,
+) -> tuple[Path, str, int, str | None]:
+    for attempt in range(len(_TRANSIENT_RETRY_DELAYS) + 1):
+        try:
+            return await _download_file_once(client, url=url, destination=destination)
+        except Exception as exc:
+            if attempt >= len(_TRANSIENT_RETRY_DELAYS) or not _transient_download_error(exc):
+                raise
+            await asyncio.sleep(_TRANSIENT_RETRY_DELAYS[attempt])
+    raise AssertionError("unreachable")
+
+
+async def _download_asset(
+    client: httpx.AsyncClient,
+    *,
+    row: dict[str, object],
+    base_dir: Path,
+) -> tuple[Path, str, int, str | None]:
+    urls = _asset_urls(row)
+    if not urls:
+        raise ValueError("missing media download URL")
+    for index, url in enumerate(urls):
+        _, destination = _target_path(base_dir, row, url=url, suffix="")
+        try:
+            return await _download_file(client, url=url, destination=destination)
+        except Exception:
+            if index == len(urls) - 1:
+                raise
+    raise AssertionError("unreachable")
 
 
 async def download_media(
@@ -223,19 +290,10 @@ async def download_media(
                             "thumbnail_content_type": row.get("thumbnail_content_type"),
                         }
                         try:
-                            asset_url = _asset_url(row)
-                            if asset_url is None:
-                                raise ValueError("missing media download URL")
-                            _, destination = _target_path(
-                                paths.data_dir,
-                                row,
-                                url=asset_url,
-                                suffix="",
-                            )
-                            final_path, file_hash, byte_size, content_type = await _download_file(
+                            final_path, file_hash, byte_size, content_type = await _download_asset(
                                 client,
-                                url=asset_url,
-                                destination=destination,
+                                row=row,
+                                base_dir=paths.data_dir,
                             )
                             state.update(
                                 {

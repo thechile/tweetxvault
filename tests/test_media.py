@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from io import StringIO
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -178,6 +179,77 @@ async def test_download_media_batches_row_merges(
 
     assert result.downloaded == 3
     assert batch_sizes == [3]
+
+
+@pytest.mark.asyncio
+async def test_download_media_retries_transient_response(
+    paths,
+    config,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed_archive(paths)
+    attempts: dict[str, int] = {}
+    sleep = AsyncMock()
+    monkeypatch.setattr("tweetxvault.media.asyncio.sleep", sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        attempts[url] = attempts.get(url, 0) + 1
+        if url.endswith("quoted-hd.mp4") and attempts[url] < 3:
+            return httpx.Response(503, text="retry", request=request)
+        content_type = "video/mp4" if url.endswith(".mp4") else "image/jpeg"
+        return httpx.Response(
+            200,
+            content=b"downloaded",
+            headers={"content-type": content_type},
+            request=request,
+        )
+
+    result = await download_media(
+        config=config,
+        paths=paths,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.downloaded == 3
+    assert result.failed == 0
+    assert attempts["https://video.twimg.com/ext_tw_video/quoted-hd.mp4"] == 3
+    assert sleep.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_download_media_falls_back_to_lower_mp4_variant(
+    paths,
+    config,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed_archive(paths)
+    requested: list[str] = []
+    monkeypatch.setattr("tweetxvault.media.asyncio.sleep", AsyncMock())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested.append(url)
+        if url.endswith("quoted-hd.mp4"):
+            return httpx.Response(503, text="unavailable", request=request)
+        content_type = "video/mp4" if url.endswith(".mp4") else "image/jpeg"
+        return httpx.Response(
+            200,
+            content=b"fallback",
+            headers={"content-type": content_type},
+            request=request,
+        )
+
+    result = await download_media(
+        config=config,
+        paths=paths,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.downloaded == 3
+    assert result.failed == 0
+    assert requested.count("https://video.twimg.com/ext_tw_video/quoted-hd.mp4") == 3
+    assert "https://video.twimg.com/ext_tw_video/quoted.mp4" in requested
 
 
 @pytest.mark.asyncio

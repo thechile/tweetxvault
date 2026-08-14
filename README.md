@@ -461,7 +461,10 @@ uv run tweetxvault unfurl --retry-failed
 ```
 
 Interactive TTY runs show progress bars and status lines for both media downloads
-and URL unfurls.
+and URL unfurls. Media downloads retry transient CDN/network failures with bounded
+backoff, then try lower-bitrate stored MP4 renditions when a preferred video
+rendition remains unavailable. Use `media download --retry-failed` for rows marked
+failed by an earlier run.
 
 ### Thread Expansion
 
