@@ -1,5 +1,18 @@
 # WORKLOG
 
+## 2026-08-23
+
+- Scoped post-sync URL unfurling to pending URL rows touched at or after the
+  current sync's start timestamp, preventing automatic maintenance from draining
+  an unrelated historical backlog.
+- Added standalone unfurl controls:
+  - `--since <ISO-8601>` for timestamp-scoped processing
+  - `--newest-first` for useful bounded backlog ordering
+  - explicit `--all` consent for an otherwise-unbounded crawl; bare `unfurl`
+    now fails safely with an actionable message
+- Added storage, runner, sync-forwarding, CLI-safety, and help-output regression
+  coverage; updated README operational examples.
+
 ## 2026-08-14
 
 - Hardened media mirroring after real-archive video downloads exposed transient

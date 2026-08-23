@@ -64,6 +64,8 @@ async def unfurl_urls(
     *,
     limit: int | None = None,
     retry_failed: bool = False,
+    synced_since: str | None = None,
+    newest_first: bool = False,
     config: AppConfig | None = None,
     paths: XDGPaths | None = None,
     console: Console | None = None,
@@ -78,16 +80,23 @@ async def unfurl_urls(
         if retry_failed:
             states.add("failed")
         emit_status(status, "loading saved URL rows")
-        rows = store.list_url_rows(states=states, limit=limit)
+        rows = store.list_url_rows(
+            states=states,
+            limit=limit,
+            synced_since=synced_since,
+            newest_first=newest_first,
+        )
         result = UrlUnfurlResult()
         if not rows:
             emit_status(status, "no URL rows pending unfurl")
             return result
         mode_suffix = " (including failed)" if retry_failed else ""
         limit_suffix = "" if limit is None else f" (limit {limit})"
+        since_suffix = "" if synced_since is None else f" (synced since {synced_since})"
         emit_status(
             status,
-            f"fetching metadata for {len(rows)} saved URLs{mode_suffix}{limit_suffix}",
+            f"fetching metadata for {len(rows)} saved URLs"
+            f"{mode_suffix}{limit_suffix}{since_suffix}",
         )
 
         async with httpx.AsyncClient(

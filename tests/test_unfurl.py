@@ -185,6 +185,43 @@ async def test_unfurl_urls_batches_row_merges(
 
 
 @pytest.mark.asyncio
+async def test_unfurl_urls_scopes_and_orders_by_sync_timestamp(paths, config) -> None:
+    _seed_archive(paths)
+    store = open_archive_store(paths, create=False)
+    assert store is not None
+    try:
+        rows = store.list_url_rows(states={"pending"})
+        older, newer = rows
+        older["synced_at"] = "2026-08-20T00:00:00+00:00"
+        newer["synced_at"] = "2026-08-23T02:57:00+00:00"
+        store.merge_rows([older, newer])
+    finally:
+        store.close()
+
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        return httpx.Response(
+            200,
+            text="<html><head><title>Recent</title></head></html>",
+            headers={"content-type": "text/html"},
+            request=request,
+        )
+
+    result = await unfurl_urls(
+        synced_since="2026-08-23T00:00:00+00:00",
+        newest_first=True,
+        config=config,
+        paths=paths,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert result.processed == 1
+    assert requested == [newer["expanded_url"]]
+
+
+@pytest.mark.asyncio
 async def test_unfurl_urls_retries_failed_rows_and_respects_limit(paths, config) -> None:
     _seed_archive(paths)
 

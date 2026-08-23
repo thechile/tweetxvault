@@ -10,7 +10,7 @@ import subprocess
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -163,6 +163,9 @@ MEDIA_LIMIT_HELP = "Maximum number of pending media rows to process."
 MEDIA_PHOTOS_ONLY_HELP = "Only download photo rows and skip video or animated GIF media."
 RETRY_FAILED_HELP = "Retry rows that previously failed instead of only untouched pending rows."
 UNFURL_LIMIT_HELP = "Maximum number of saved URL rows to fetch metadata for."
+UNFURL_SINCE_HELP = "Only process URLs touched at or after this ISO-8601 timestamp."
+UNFURL_NEWEST_FIRST_HELP = "Process the most recently touched matching URLs first."
+UNFURL_ALL_HELP = "Explicitly allow an unbounded run over every pending URL."
 EMBED_REGEN_HELP = "Clear existing embeddings before recomputing them."
 SEARCH_QUERY_HELP = "Search query text."
 SEARCH_LIMIT_HELP = "Maximum number of results to return."
@@ -1448,14 +1451,37 @@ def media_download(
 def unfurl_archive(
     limit: UNFURL_LIMIT_OPTION = None,
     retry_failed: RETRY_FAILED_OPTION = False,
+    since: Annotated[str | None, typer.Option("--since", help=UNFURL_SINCE_HELP)] = None,
+    newest_first: Annotated[
+        bool,
+        typer.Option("--newest-first", help=UNFURL_NEWEST_FIRST_HELP),
+    ] = False,
+    all_pending: Annotated[bool, typer.Option("--all", help=UNFURL_ALL_HELP)] = False,
 ) -> None:
     console = _configure_logging()
     try:
+        if limit is None and since is None and not all_pending:
+            raise ConfigError(
+                "Refusing an unbounded URL crawl. Use --since TIMESTAMP, --limit N, "
+                "or --all to process the complete pending backlog."
+            )
+        synced_since = None
+        if since is not None:
+            raw_since = since.strip().replace("Z", "+00:00")
+            try:
+                parsed_since = datetime.fromisoformat(raw_since)
+            except ValueError as exc:
+                raise ConfigError("--since must be a valid ISO-8601 timestamp.") from exc
+            if parsed_since.tzinfo is None:
+                parsed_since = parsed_since.replace(tzinfo=UTC)
+            synced_since = parsed_since.astimezone(UTC).isoformat()
         config, paths = load_config()
         result = asyncio.run(
             unfurl_urls(
                 limit=limit,
                 retry_failed=retry_failed,
+                synced_since=synced_since,
+                newest_first=newest_first,
                 config=config,
                 paths=paths,
                 console=console,

@@ -291,6 +291,9 @@ This is the next real implementation milestone after the LanceDB migration. The 
 
 ## Task 12: Media Downloads + URL Unfurls
 
+- [x] Scope automatic unfurling to URLs touched by the current sync, add manual
+  `--since` / `--newest-first` selection, and require explicit `--all` consent
+  before a standalone unbounded historical crawl.
 - [x] Add per-media download state fields and local-path metadata.
 - [x] Implement photo download first:
   - deterministic on-disk layout under the XDG data dir

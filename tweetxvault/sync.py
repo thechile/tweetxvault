@@ -38,7 +38,7 @@ from tweetxvault.jobs import (
 )
 from tweetxvault.query_ids import QueryIdStore, refresh_query_ids
 from tweetxvault.storage import ArchiveStore, SyncState, open_archive_store
-from tweetxvault.utils import resolve_query_ids
+from tweetxvault.utils import resolve_query_ids, utc_now
 
 COLLECTION_TO_OPERATION = {
     "bookmarks": "Bookmarks",
@@ -427,6 +427,7 @@ async def sync_collection(
         query_ids=query_ids,
         transport=transport,
     )
+    sync_started_at = utc_now()
     result = await _sync_collection_ready(
         collection=collection,
         full=full,
@@ -451,6 +452,7 @@ async def sync_collection(
             transport=transport,
             console=console,
             sleep=sleep,
+            unfurl_since=sync_started_at,
         )
     return result
 
@@ -578,12 +580,15 @@ async def _run_followup_unfurl(
     config: AppConfig,
     paths: XDGPaths,
     console: Console,
+    synced_since: str,
 ):
     from tweetxvault.unfurl import unfurl_urls
 
     return await unfurl_urls(
         limit=None,
         retry_failed=False,
+        synced_since=synced_since,
+        newest_first=True,
         config=config,
         paths=paths,
         console=console,
@@ -599,6 +604,7 @@ async def _run_auto_followups(
     transport: httpx.AsyncBaseTransport | None,
     console: Console,
     sleep: Callable[[float], Awaitable[None]],
+    unfurl_since: str,
 ) -> None:
     if not plan.enabled:
         return
@@ -715,6 +721,7 @@ async def _run_auto_followups(
                 config=config,
                 paths=paths,
                 console=console,
+                synced_since=unfurl_since,
             )
         except Exception as exc:
             _log_embedding_warning(
@@ -934,6 +941,7 @@ async def sync_all(
             raise LocalPreflightError("sync all preflight failed on local auth/config.")
         raise RemotePreflightError("sync all preflight failed on a remote probe.")
 
+    sync_started_at = utc_now()
     results: list[SyncResult] = []
     errors: dict[str, str] = {}
     exit_code = 0
@@ -968,5 +976,6 @@ async def sync_all(
             transport=transport,
             console=console,
             sleep=sleep,
+            unfurl_since=sync_started_at,
         )
     return SyncAllResult(exit_code=exit_code, results=results, errors=errors)

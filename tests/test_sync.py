@@ -203,7 +203,7 @@ async def test_sync_collection_runs_followups_when_requested(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _save_query_ids(paths)
-    calls: list[object] = []
+    calls: list[dict[str, object]] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
         _operation, variables = _op_and_variables(request)
@@ -217,9 +217,10 @@ async def test_sync_collection_runs_followups_when_requested(
         return httpx.Response(200, json=make_bookmarks_response(["1"]), request=request)
 
     async def fake_followups(**kwargs) -> None:
-        calls.append(kwargs["plan"])
+        calls.append(kwargs)
 
     monkeypatch.setattr(sync_module, "_run_auto_followups", fake_followups)
+    monkeypatch.setattr(sync_module, "utc_now", lambda: "2026-08-23T02:56:50+00:00")
 
     result = await sync_collection(
         "bookmarks",
@@ -236,7 +237,9 @@ async def test_sync_collection_runs_followups_when_requested(
     )
 
     assert result.pages_fetched == 1
-    assert calls == [sync_module.SyncFollowupPlan()]
+    assert len(calls) == 1
+    assert calls[0]["plan"] == sync_module.SyncFollowupPlan()
+    assert calls[0]["unfurl_since"] == "2026-08-23T02:56:50+00:00"
 
 
 @pytest.mark.asyncio
@@ -266,8 +269,9 @@ async def test_run_auto_followups_continues_after_task_failure(
         calls.append("media")
         return SimpleNamespace(processed=1, downloaded=1, skipped=0, failed=0)
 
-    async def ok_unfurl(**_kwargs):
+    async def ok_unfurl(**kwargs):
         calls.append("unfurl")
+        assert kwargs["synced_since"] == "2026-08-23T02:56:50+00:00"
         return SimpleNamespace(processed=1, updated=1, failed=0)
 
     monkeypatch.setattr(sync_module, "_run_followup_archive_enrich", fail_enrich)
@@ -284,6 +288,7 @@ async def test_run_auto_followups_continues_after_task_failure(
         transport=None,
         console=console,
         sleep=lambda _: asyncio.sleep(0),
+        unfurl_since="2026-08-23T02:56:50+00:00",
     )
 
     assert calls == ["enrich", "threads", "articles", "media", "unfurl"]

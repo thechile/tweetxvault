@@ -156,6 +156,22 @@ def test_sync_all_help_describes_default_followups() -> None:
     assert "--skip-unfurl" in result.stdout
 
 
+def test_unfurl_help_describes_scope_controls() -> None:
+    result = runner.invoke(cli.app, ["unfurl", "--help"])
+
+    assert result.exit_code == 0
+    assert "--since" in result.stdout
+    assert "--newest-first" in result.stdout
+    assert "--all" in result.stdout
+
+
+def test_unfurl_requires_explicit_scope() -> None:
+    result = runner.invoke(cli.app, ["unfurl"])
+
+    assert result.exit_code == 1
+    assert "Refusing an unbounded URL crawl" in result.stderr
+
+
 def test_sync_likes_help_describes_flags() -> None:
     result = runner.invoke(cli.app, ["sync", "likes", "--help"])
 
@@ -1023,15 +1039,25 @@ def test_unfurl_archive_reports_runner_result(paths, monkeypatch) -> None:
     _capture_console(monkeypatch, buffer)
     monkeypatch.setattr(cli, "load_config", lambda: (AppConfig(), paths))
 
+    captured: dict[str, object] = {}
+
     async def fake_unfurl_urls(**kwargs):
+        captured.update(kwargs)
         return SimpleNamespace(processed=2, updated=2, failed=0)
 
     monkeypatch.setattr(cli, "unfurl_urls", fake_unfurl_urls)
 
-    cli.unfurl_archive(limit=10, retry_failed=True)
+    cli.unfurl_archive(
+        limit=10,
+        retry_failed=True,
+        since="2026-08-23T10:56:50+08:00",
+        newest_first=True,
+    )
 
     output = buffer.getvalue()
     assert "unfurl: 2 processed, 2 updated, 0 failed" in output
+    assert captured["synced_since"] == "2026-08-23T02:56:50+00:00"
+    assert captured["newest_first"] is True
 
 
 def test_refresh_archived_articles_reports_runner_result(paths, monkeypatch) -> None:

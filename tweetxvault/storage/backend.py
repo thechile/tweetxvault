@@ -1466,15 +1466,27 @@ class ArchiveStore:
         *,
         states: set[str] | None = None,
         limit: int | None = None,
+        synced_since: str | None = None,
+        newest_first: bool = False,
     ) -> list[dict[str, Any]]:
         if states is not None and not states:
             return []
         where_expr = _and_expr(
             "record_type = 'url'",
             _state_filter_expr("unfurl_state", states) if states is not None else "",
+            f"synced_at >= {_expr_quote(synced_since)}" if synced_since else "",
         )
         rows = self.table.search().where(where_expr).to_list()
-        rows.sort(key=lambda row: row.get("canonical_url") or row.get("url") or "")
+        if newest_first:
+            rows.sort(
+                key=lambda row: (
+                    row.get("synced_at") or "",
+                    row.get("canonical_url") or row.get("url") or "",
+                ),
+                reverse=True,
+            )
+        else:
+            rows.sort(key=lambda row: row.get("canonical_url") or row.get("url") or "")
         return rows[:limit] if limit is not None else rows
 
     def update_url_unfurl(

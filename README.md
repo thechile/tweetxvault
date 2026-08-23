@@ -229,7 +229,7 @@ uv run tweetxvault sync --skip-media --skip-unfurl
 
 If the `[embed]` extra is installed, new tweets are automatically embedded after each sync on a best-effort basis; if embedding fails, sync still succeeds and you can retry later with `tweetxvault embed`.
 `--article-backfill` updates stored `raw_json` and normalized secondary rows inline, so it does not require a follow-up `tweetxvault rehydrate`.
-By default, `tweetxvault sync` and `tweetxvault sync all` both cover bookmarks + likes, then visibly run the follow-up archive-maintenance passes for TweetDetail enrich, threads, preview-only articles, media, and unfurls. Authored tweets stay opt-in via `tweetxvault sync tweets`.
+By default, `tweetxvault sync` and `tweetxvault sync all` both cover bookmarks + likes, then visibly run the follow-up archive-maintenance passes for TweetDetail enrich, threads, preview-only articles, media, and unfurls. Automatic unfurling is scoped to pending URL rows touched during that sync; it does not unexpectedly drain an older URL backlog. Authored tweets stay opt-in via `tweetxvault sync tweets`.
 `--head-only` is the escape hatch when an old saved backfill cursor is no longer useful: it clears that cursor for the targeted collection and runs only the normal head pass. It cannot be combined with `--full`, `--backfill`, or `--article-backfill`.
 
 Common sync flags:
@@ -271,8 +271,8 @@ uv run tweetxvault articles refresh
 # Pending media files
 uv run tweetxvault media download
 
-# Saved URLs -> canonical/final URL metadata
-uv run tweetxvault unfurl
+# Saved URLs -> canonical/final URL metadata (explicit full backlog)
+uv run tweetxvault unfurl --all
 ```
 
 Every command in that follow-up path supports `--limit`, so you can do bounded
@@ -450,18 +450,23 @@ uv run tweetxvault media download --limit 100
 # Only download photos
 uv run tweetxvault media download --photos-only
 
-# Fetch final URL, canonical URL, title, and description metadata
-uv run tweetxvault unfurl
+# Fetch final URL, canonical URL, title, and description metadata for the full backlog
+uv run tweetxvault unfurl --all
 
-# Unfurl only the next 100 saved URLs
-uv run tweetxvault unfurl --limit 100
+# Unfurl the 100 most recently touched pending URLs
+uv run tweetxvault unfurl --limit 100 --newest-first
+
+# Unfurl URLs touched by a particular sync or later
+uv run tweetxvault unfurl --since 2026-08-23T02:56:50+00:00 --newest-first
 
 # Retry previously failed URL unfurls
-uv run tweetxvault unfurl --retry-failed
+uv run tweetxvault unfurl --retry-failed --limit 100 --newest-first
 ```
 
 Interactive TTY runs show progress bars and status lines for both media downloads
-and URL unfurls. Media downloads retry transient CDN/network failures with bounded
+and URL unfurls. A standalone unfurl requires `--since`, `--limit`, or explicit
+`--all` consent so it cannot accidentally crawl a large historical backlog.
+Media downloads retry transient CDN/network failures with bounded
 backoff, then try lower-bitrate stored MP4 renditions when a preferred video
 rendition remains unavailable. Use `media download --retry-failed` for rows marked
 failed by an earlier run.
